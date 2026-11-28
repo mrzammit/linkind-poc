@@ -14,11 +14,19 @@ from aidot.const import (
     CONF_AES_KEY,
 )
 
-logging.getLogger("aidot").setLevel(logging.CRITICAL)
+# Enable local protocol diagnostic logging.
+logging.basicConfig(
+    level=logging.ERROR,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+
+logging.getLogger("aidot.device_client").setLevel(logging.WARNING)
 
 CONTROLLER_IP = "192.168.1.146"
 BULB_COUNT = 72
 
+# Pixel format:
+# Red, Green, Blue, Cool White, Warm White
 COLORS = {
     "red": "ff00000000",
     "green": "00ff000000",
@@ -27,19 +35,25 @@ COLORS = {
     "yellow": "ffff000000",
     "cyan": "00ffff0000",
     "purple": "ff00ff0000",
+    "coolwhite": "0000004000",
+    "warmwhite": "0000000040",
     "off": "0000000000",
 }
 
 
-def generate_pattern(sequence, repeat=1):
+def generate_payload(sequence, repeat=1):
     if not sequence:
         raise ValueError("Color sequence cannot be empty.")
 
     if repeat < 1:
         raise ValueError("Repeat must be at least 1.")
 
+    for color in sequence:
+        if len(bytes.fromhex(color)) != 5:
+            raise ValueError("Each bulb must contain five bytes.")
+
     pixels = [
-        COLORS[sequence[(i // repeat) % len(sequence)]]
+        sequence[(i // repeat) % len(sequence)]
         for i in range(BULB_COUNT)
     ]
 
@@ -53,13 +67,13 @@ def generate_pattern(sequence, repeat=1):
     return payload
 
 
-async def set_pattern(
+async def send_pattern(
     controller,
     sequence,
     repeat=1,
-    explicit_mode=False,
+    explicit_mode=True,
 ):
-    payload = generate_pattern(sequence, repeat)
+    payload = generate_payload(sequence, repeat)
 
     attributes = {
         "colorSync": payload,
@@ -71,7 +85,6 @@ async def set_pattern(
             "EffectMode": 65535,
         })
 
-    print(f"Sequence: {', '.join(sequence)}")
     print(f"Bulbs per color: {repeat}")
     print(f"Total bulbs: {BULB_COUNT}")
     print(f"Payload size: {len(bytes.fromhex(payload))} bytes")
@@ -80,10 +93,93 @@ async def set_pattern(
     await controller.send_dev_attr(attributes)
 
 
+async def set_pattern(
+    controller,
+    sequence,
+    repeat=1,
+    explicit_mode=False,
+):
+    print(f"Sequence: {', '.join(sequence)}")
+
+    colors = [COLORS[color] for color in sequence]
+
+    await send_pattern(
+        controller,
+        colors,
+        repeat,
+        explicit_mode,
+    )
+
+
+async def get_canvas(controller):
+    print("Requesting current canvas from controller...")
+
+    await controller.send_action(
+        ["colorSync"],
+        "getDevAttrReq",
+    )
+
+    print("Canvas request dispatched.")
+    print("Watch diagnostic output for getDevAttrResp.")
+
+
+async def white_test(controller):
+    sequence = [
+        "ff00000000",  # Red
+        "00ff000000",  # Green
+        "0000ff0000",  # Blue
+        "0000004000",  # Cool white
+        "0000000040",  # Warm white
+        "0000004040",  # Both white channels
+        "0000000000",  # Off
+        "ffffff0000",  # RGB white
+    ]
+
+    print("\nWhite channel identification test:")
+    print("  Bulb 1: Red")
+    print("  Bulb 2: Green")
+    print("  Bulb 3: Blue")
+    print("  Bulb 4: Cool white (64)")
+    print("  Bulb 5: Warm white (64)")
+    print("  Bulb 6: Both channels (64 each)")
+    print("  Bulb 7: Off")
+    print("  Bulb 8: RGB white")
+    print("  Pattern repeats every 8 bulbs.\n")
+
+    await send_pattern(controller, sequence)
+
+
+async def white_gradient_test(controller):
+    sequence = [
+        "0000004000",  # 64 CW / 0 WW
+        "0000003010",  # 48 CW / 16 WW
+        "0000002020",  # 32 CW / 32 WW
+        "0000001030",  # 16 CW / 48 WW
+        "0000000040",  # 0 CW / 64 WW
+        "0000000000",  # Off
+    ]
+
+    print("\nWhite channel blending test:")
+    print("  Bulbs  1-2: 64 CW /  0 WW")
+    print("  Bulbs  3-4: 48 CW / 16 WW")
+    print("  Bulbs  5-6: 32 CW / 32 WW")
+    print("  Bulbs  7-8: 16 CW / 48 WW")
+    print("  Bulbs 9-10:  0 CW / 64 WW")
+    print("  Bulbs 11-12: Off")
+    print("  Pattern repeats every 12 bulbs.\n")
+
+    await send_pattern(
+        controller,
+        sequence,
+        repeat=2,
+    )
+
+
 def show_status(controller):
     status = controller.status
 
     print(f"Online: {status.online}")
+    print(f"Connected: {controller.connect_and_login}")
     print(f"Power: {status.on}")
     print(f"RGBW: {status.rgbw}")
     print(f"CCT: {status.cct}")
@@ -94,28 +190,33 @@ def show_status(controller):
 def show_help():
     print("""
 Basic commands:
-  on           Turn lights on
-  off          Turn lights off
-  red          Solid red
-  green        Solid green
-  blue         Solid blue
-  warm         2700K white
-  cool         6500K white
-  dim          25% brightness
-  bright       100% brightness
-  status       Show controller status
+  on              Turn lights on
+  off             Turn lights off
+  red             Solid red
+  green           Solid green
+  blue            Solid blue
+  warm            2700K white
+  cool            6500K white
+  dim             25% brightness
+  bright          100% brightness
+  status          Show controller status
 
-Experimental pattern commands:
-  pattern      Alternating red and green
-  pattern2     Same pattern with explicit canvas mode
-  christmas    Two red, two green
-  peppermint   Alternating red and RGB white
-  patriotic    Alternating red, white, and blue
-  chiefs       Alternating red and yellow
+Pattern commands:
+  pattern         Alternating red and green
+  pattern2        Same pattern with explicit canvas mode
+  christmas       Two red, two green
+  peppermint      Alternating red and RGB white
+  patriotic       Alternating red, white, and blue
+  chiefs          Alternating red and yellow
+
+Diagnostic commands:
+  whitetest       Identify white LED channels
+  whitegradient   Test white channel blending
+  getcanvas       Request current canvas from controller
 
 Other commands:
-  help         Show available commands
-  exit         Disconnect and quit
+  help            Show available commands
+  exit            Disconnect and quit
 """)
 
 
@@ -252,6 +353,18 @@ async def main():
                     ["red", "yellow"],
                     explicit_mode=True,
                 ),
+
+                "whitetest": lambda: white_test(
+                    controller
+                ),
+
+                "whitegradient": lambda: white_gradient_test(
+                    controller
+                ),
+
+                "getcanvas": lambda: get_canvas(
+                    controller
+                ),
             }
 
             show_help()
@@ -263,6 +376,9 @@ async def main():
                 )
 
                 command = command.strip().lower()
+
+                if not command:
+                    continue
 
                 if command == "exit":
                     break
@@ -288,8 +404,12 @@ async def main():
                     print("Unknown command. Type help.")
 
         finally:
+            print("\nDisconnecting...")
             await client.async_cleanup()
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        print("\nExited.")
