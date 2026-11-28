@@ -1,7 +1,51 @@
+
+# Python virtual environments
 .venv/
+venv/
+env/
+
+# Python generated files
 __pycache__/
-.env
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Sensitive device data
+captures/
+secrets/
+credentials/
+device_cache.json
+credentials.json
+secrets.json
+
+# Network captures
 *.pcap
 *.pcapng
+*.cap
+
+# Logs
 *.log
-captures/
+logs/
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Python build artifacts
+build/
+dist/
+*.egg-info/
+
+# IDE and editor files
+.vscode/
+.idea/
+.vs/
+
+# Operating system files
+.DS_Store
+Thumbs.db
+Desktop.ini
